@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+# Copyright 2026 Justo Dario Valverde
+# Licensed under the PolyForm Noncommercial License 1.0.0 (see LICENSE).
+"""Create the locomotion package of a new robot for legged_servo_robot_control.
+
+Example:
+  ros2 run lsrc_mov_control create_robot_package my_robot --configuration quadruped --joints-per-leg 3
+"""
+import argparse
+import os
+import sys
+
+DEFAULT_LEGS = {
+    'biped': ['left', 'right'],
+    'quadruped': ['lf', 'rf', 'lb', 'rb'],
+    'hexapod': ['lf', 'rf', 'lm', 'rm', 'lb', 'rb'],
+}
+JOINT_SUFFIXES = {2: ['hip', 'knee'], 3: ['coxa', 'femur', 'tibia'], 4: ['coxa', 'femur', 'tibia', 'tarsus']}
+MOVEMENTS = ['forward', 'backward', 'side_left', 'side_right', 'spin_left', 'spin_right', 'diagonal']
+
+
+def templates_dir():
+    try:
+        from ament_index_python.packages import get_package_share_directory
+        return os.path.join(get_package_share_directory('lsrc_mov_control'), 'templates')
+    except Exception:
+        return os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'templates')
+
+
+def camel(name):
+    return ''.join(p.capitalize() for p in name.replace('-', '_').split('_') if p)
+
+
+def params_yaml(a, legs, joints_per_leg):
+    sfx = JOINT_SUFFIXES.get(joints_per_leg, [f'joint{k}' for k in range(joints_per_leg)])
+    out = [
+        f'# Locomotion parameters of {a.robot_name} (legged_servo_robot_control).',
+        '# Units: mm for positions, rad for angles (except *_deg), Hz, s.',
+        '# Frames: body frame x forward, y left, z up. Foot positions are relative to each leg origin.',
+        '/**:',
+        '  ros__parameters:',
+        f'    robot_configuration: {a.configuration}   # biped | quadruped | hexapod | custom',
+        f'    legs: [{", ".join(legs)}]   # order used in every step (and in the emotes)',
+        '    leg:',
+    ]
+    for i, leg in enumerate(legs):
+        y = 50.0 if (i % 2 == 0) else -50.0
+        out += [
+            f'      {leg}:',
+            f'        joints: [{", ".join(f"{leg}_{s}_joint" for s in sfx)}]   # TODO: URDF joint names',
+            f'        origin_mm: [0.0, {y}, 0.0]      # TODO: leg origin in the body frame',
+            f'        standby_mm: [0.0, {y / 2}, -100.0]   # TODO: foot at rest, relative to the origin',
+        ]
+    out += [
+        '',
+        '    # Inverse kinematics (src/' + a.robot_name + '_leg_ik.cpp) and its own parameters',
+        f'    ik_plugin: {a.package}/{camel(a.robot_name)}LegIK',
+        '    ik:',
+        '      femur_length_mm: 100.0',
+        '      tibia_length_mm: 100.0',
+        '',
+        '    # Controller (ros2_control JointTrajectoryController with every leg joint)',
+        '    controller_action: /joint_trajectory_controller/follow_joint_trajectory',
+        '    robot_description_topic: /robot_description   # joint limits are read from the URDF',
+        '    apply_body_rpy: true',
+        '',
+        '    # Gaits',
+        '    # gait_phases: [0.0, 3.14159, ...]   # optional, one value per leg (rad); default depends on robot_configuration',
+        f'    movements_enabled: [{", ".join(MOVEMENTS)}]',
+        '    twist_topic: cmd_vel',
+        '    twist_timeout_s: 0.6',
+        '    linear_tolerance: 0.05   # m/s below this is "no movement"',
+        '    angular_tolerance: 0.1   # rad/s',
+        '    step_points_per_step: 10',
+        '    default_height_mm: 0.0   # reference of the body_height topic',
+        '    movement:',
+    ]
+    for m in MOVEMENTS:
+        out += [f'      {m}: {{duty_factor: 0.75, frequency_hz: 1.0, step_length_mm: 40.0, step_height_mm: 20.0}}']
+    out += ['', f'    emotes_file: ""   # set by the launch file ({a.robot_name}_emotes.yaml)', '']
+    return '\n'.join(out)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('robot_name', help='robot name: namespace, file and class names (snake_case)')
+    p.add_argument('--package', help='package name (default: <robot_name>_locomotion)')
+    p.add_argument('--configuration', default='quadruped', choices=['biped', 'quadruped', 'hexapod', 'custom'])
+    p.add_argument('--legs', help='comma-separated leg names (default depends on the configuration)')
+    p.add_argument('--joints-per-leg', type=int, default=3)
+    p.add_argument('--output', default='.', help='directory where the package is created (e.g. src/)')
+    a = p.parse_args()
+
+    a.package = a.package or f'{a.robot_name}_locomotion'
+    legs = a.legs.split(',') if a.legs else DEFAULT_LEGS.get(a.configuration)
+    if not legs:
+        sys.exit('--legs is required with --configuration custom')
+    if a.joints_per_leg < 1:
+        sys.exit('--joints-per-leg must be >= 1')
+
+    dest = os.path.join(a.output, a.package)
+    if os.path.exists(dest):
+        sys.exit(f'{dest} already exists')
+
+    subs = {'@@PACKAGE@@': a.package, '@@ROBOT@@': a.robot_name, '@@CLASS@@': f'{camel(a.robot_name)}LegIK',
+            '@@ZEROS@@': ', '.join(['0.0'] * (3 * len(legs)))}
+    files = {
+        'package.xml.in': 'package.xml',
+        'CMakeLists.txt.in': 'CMakeLists.txt',
+        'plugin.xml.in': f'{a.robot_name}_leg_ik.xml',
+        'leg_ik.cpp.in': f'src/{a.robot_name}_leg_ik.cpp',
+        'emotes.yaml.in': f'config/{a.robot_name}_emotes.yaml',
+        'launch.py.in': f'launch/{a.robot_name}_locomotion.launch.py',
+        'README.md.in': 'README.md',
+    }
+    tdir = templates_dir()
+    for src, dst in files.items():
+        text = open(os.path.join(tdir, src)).read()
+        for k, v in subs.items():
+            text = text.replace(k, v)
+        path = os.path.join(dest, dst)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, 'w').write(text)
+    with open(os.path.join(dest, 'config', f'{a.robot_name}_locomotion.yaml'), 'w') as f:
+        f.write(params_yaml(a, legs, a.joints_per_leg))
+
+    print(f'Created {dest}')
+    print('Next: fill in the TODOs of config/*.yaml and write solve() in src/*_leg_ik.cpp')
+
+
+if __name__ == '__main__':
+    main()

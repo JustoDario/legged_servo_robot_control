@@ -1,0 +1,14 @@
+# @@PACKAGE@@
+
+Locomotion of **@@ROBOT@@** with [legged_servo_robot_control](https://github.com/JustoDario/legged_servo_robot_control).
+
+1. Fill in `config/@@ROBOT@@_locomotion.yaml`: joint names, leg origins and standby positions (mm), gait
+   parameters, and the controller action.
+2. Write the inverse kinematics in `src/@@ROBOT@@_leg_ik.cpp` (`solve()`).
+3. Build and launch:
+
+```bash
+colcon build --packages-select @@PACKAGE@@
+ros2 launch @@PACKAGE@@ @@ROBOT@@_locomotion.launch.py
+ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r cmd_vel:=/@@ROBOT@@/cmd_vel
+```

@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>lsrc_hardware</name>
+  <version>0.1.0</version>
+  <description>ros2_control hardware interface for position servos on PCA9685 boards (I2C).</description>
+  <maintainer email="jd.valverde.2023@alumnos.urjc.es">Justo Dario Valverde</maintainer>
+  <license>PolyForm-Noncommercial-1.0.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>hardware_interface</depend>
+  <depend>pluginlib</depend>
+  <depend>rclcpp</depend>
+  <depend>rclcpp_lifecycle</depend>
+  <depend>libi2c-dev</depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

@@ -1,0 +1,26 @@
+"""Locomotion of @@ROBOT@@ (FTG + KT of legged_servo_robot_control)."""
+import os
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.substitutions import LaunchConfiguration
+
+
+def generate_launch_description():
+    share = get_package_share_directory('@@PACKAGE@@')
+    lsrc = get_package_share_directory('lsrc_mov_control')
+    return LaunchDescription([
+        DeclareLaunchArgument('robot_name', default_value='@@ROBOT@@'),
+        DeclareLaunchArgument('use_sim_time', default_value='false'),
+        DeclareLaunchArgument('log_level', default_value='info'),
+        IncludeLaunchDescription(
+            os.path.join(lsrc, 'launch', 'lsrc_movement.launch.py'),
+            launch_arguments={
+                'robot_name': LaunchConfiguration('robot_name'),
+                'params_file': os.path.join(share, 'config', '@@ROBOT@@_locomotion.yaml'),
+                'emotes_file': os.path.join(share, 'config', '@@ROBOT@@_emotes.yaml'),
+                'use_sim_time': LaunchConfiguration('use_sim_time'),
+                'log_level': LaunchConfiguration('log_level'),
+            }.items()),
+    ])

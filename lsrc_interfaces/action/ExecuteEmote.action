@@ -1,0 +1,10 @@
+# Play an emote defined in the robot's emotes file (`emotes_file` parameter).
+string emote_name
+# A continuous emote holds its last point until the same emote is requested again.
+bool is_continuous
+---
+bool success
+string message
+---
+# Progress in [0, 1].
+float32 progress

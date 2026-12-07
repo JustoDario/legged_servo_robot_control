@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>lsrc_mov_control</name>
+  <version>0.1.0</version>
+  <description>
+    Locomotion pipeline for legged robots driven by position servos: foot trajectory generator (CPG gaits,
+    emotes) and kinematic translator (robot IK as a plugin, JointTrajectoryController output).
+  </description>
+  <maintainer email="jd.valverde.2023@alumnos.urjc.es">Justo Dario Valverde</maintainer>
+  <license>PolyForm-Noncommercial-1.0.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>eigen3_cmake_module</buildtool_depend>
+
+  <depend>rclcpp</depend>
+  <depend>rclcpp_action</depend>
+  <depend>control_msgs</depend>
+  <depend>trajectory_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
+  <depend>pluginlib</depend>
+  <depend>urdf</depend>
+  <depend>eigen</depend>
+  <depend>yaml-cpp</depend>
+  <depend>lsrc_interfaces</depend>
+
+  <exec_depend>launch_ros</exec_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

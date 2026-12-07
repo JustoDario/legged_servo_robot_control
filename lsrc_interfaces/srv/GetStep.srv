@@ -1,0 +1,11 @@
+# Request the next step to execute.
+# The client sends the state reached after the last successfully executed step (empty on the first call).
+float32[] current_leg_positions
+float32 current_body_height
+geometry_msgs/Vector3 current_rpy
+---
+# False if no step is available.
+bool available
+Step step
+# Movement the step belongs to (see foot_trajectory_generator.hpp, MovementId).
+uint8 movement_id

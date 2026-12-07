@@ -1,0 +1,6 @@
+<library path="lsrc_hardware">
+  <class name="lsrc_hardware/Pca9685SystemHardware" type="lsrc_hardware::Pca9685SystemHardware"
+         base_class_type="hardware_interface::SystemInterface">
+    <description>Position servos on one or more PCA9685 boards (I2C), open loop.</description>
+  </class>
+</library>

@@ -1,0 +1,11 @@
+# Emotes of @@ROBOT@@: foot trajectories played with the execute_emote action.
+#   ros2 action send_goal /@@ROBOT@@/execute_emote lsrc_interfaces/action/ExecuteEmote "{emote_name: example}"
+#
+# Each point: time_s (from the start, increasing) and either
+#   positions_mm:      [x, y, z] of every leg (n_legs * 3), relative to each leg origin, or
+#   standby_offset_mm: offset from the standby positions (n_legs * 3).
+emotes:
+  example:
+    points:
+      - time_s: 1.0
+        standby_offset_mm: [@@ZEROS@@]

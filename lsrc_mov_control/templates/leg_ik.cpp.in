@@ -1,0 +1,46 @@
+// Leg inverse kinematics of @@ROBOT@@ for legged_servo_robot_control.
+//
+// Only solve() is mandatory. The kinematic translator calls it for every leg and every point of a step.
+
+#include <cmath>
+#include <vector>
+
+#include "lsrc_mov_control/leg_ik.hpp"
+
+namespace @@PACKAGE@@
+{
+
+class @@CLASS@@ : public lsrc_mov_control::LegIK
+{
+public:
+  // Read your geometry here. The parameters go in config/@@ROBOT@@_locomotion.yaml.
+  void initialize(rclcpp::Node & node, const lsrc_mov_control::RobotConfig & robot) override
+  {
+    (void)robot;
+    femur_mm_ = node.declare_parameter("ik.femur_length_mm", 100.0);
+    tibia_mm_ = node.declare_parameter("ik.tibia_length_mm", 100.0);
+  }
+
+  // x, y, z: foot target in mm relative to the leg origin (x forward, y left, z up).
+  // joints:  one angle (rad) per joint of the leg, in the order of leg.joints, with the URDF convention.
+  bool solve(
+    const lsrc_mov_control::LegConfig & leg, double x, double y, double z,
+    std::vector<double> & joints) override
+  {
+    (void)leg; (void)x; (void)y; (void)z;
+    // TODO: write the inverse kinematics of your leg. Use leg.is_left / leg.name for mirrored legs.
+    for (auto & q : joints) {
+      q = 0.0;
+    }
+    return false;
+  }
+
+private:
+  double femur_mm_{0.0};
+  double tibia_mm_{0.0};
+};
+
+}  // namespace @@PACKAGE@@
+
+#include "pluginlib/class_list_macros.hpp"
+PLUGINLIB_EXPORT_CLASS(@@PACKAGE@@::@@CLASS@@, lsrc_mov_control::LegIK)

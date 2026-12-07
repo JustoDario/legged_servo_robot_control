@@ -1,0 +1,5 @@
+<library path="@@ROBOT@@_leg_ik">
+  <class name="@@PACKAGE@@/@@CLASS@@" type="@@PACKAGE@@::@@CLASS@@" base_class_type="lsrc_mov_control::LegIK">
+    <description>Leg inverse kinematics of @@ROBOT@@.</description>
+  </class>
+</library>
