@@ -33,6 +33,58 @@ cmd_vel ──► foot_trajectory_generator ──get_step──► kinematic_tr
 | [`lsrc_mov_control`](lsrc_mov_control/README.md) | FTG and KT nodes, `LegIK` plugin interface, `create_robot_package` generator, launch file |
 | [`lsrc_hardware`](lsrc_hardware/README.md) | `lsrc_hardware/Pca9685SystemHardware` (several boards, per-joint channel, pulse range, offset, direction) |
 
+## Installation
+
+Requirements: Ubuntu 24.04, [ROS 2 Jazzy](https://docs.ros.org/en/jazzy/Installation.html) and
+`ros2_control`. For simulation, Gazebo Harmonic with `gz_ros2_control` (`ros-jazzy-ros-gz`,
+`ros-jazzy-gz-ros2-control`).
+
+```bash
+mkdir -p ~/lsrc_ws/src && cd ~/lsrc_ws/src
+git clone https://github.com/JustoDario/legged_servo_robot_control.git
+cd ~/lsrc_ws
+rosdep install --from-paths src --ignore-src -y
+colcon build --symlink-install
+source install/setup.bash
+```
+
+To use it from your robot's repository, add it to a `.repos` file and import it with `vcs import`:
+
+```yaml
+repositories:
+  legged_servo_robot_control:
+    type: git
+    url: https://github.com/JustoDario/legged_servo_robot_control.git
+    version: main
+```
+
+## Run
+
+The locomotion nodes need your robot (real or simulated) running with a `JointTrajectoryController` and the
+URDF published on `/robot_description`.
+
+```bash
+# Terminal 1: your robot or simulation (example)
+ros2 launch my_robot_bringup simulation.launch.py
+# Terminal 2: locomotion (the launch file created by create_robot_package)
+ros2 launch my_robot_locomotion my_robot_locomotion.launch.py use_sim_time:=true
+# Terminal 3: drive it with the keyboard (i forward, , backward, j/l spin, u/o arcs, k stop).
+# The default twist_topic is cmd_vel inside the robot namespace:
+ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r cmd_vel:=/my_robot/cmd_vel
+# Play an emote defined in your emotes file
+ros2 action send_goal /my_robot/execute_emote lsrc_interfaces/action/ExecuteEmote "{emote_name: sit}"
+```
+
+Without a robot package you can also launch the nodes directly:
+
+```bash
+ros2 launch lsrc_mov_control lsrc_movement.launch.py robot_name:=my_robot \
+  params_file:=/path/my_robot_locomotion.yaml emotes_file:=/path/my_robot_emotes.yaml use_sim_time:=true
+```
+
+To run on the real robot, add `lsrc_hardware/Pca9685SystemHardware` as the `ros2_control` hardware plugin
+of your URDF (see [`lsrc_hardware`](lsrc_hardware/README.md)); the locomotion side does not change.
+
 ## Add your robot (5 steps)
 
 ```bash
