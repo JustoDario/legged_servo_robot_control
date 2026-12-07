@@ -225,10 +225,12 @@ void KinematicTranslator::on_step_received(
 void KinematicTranslator::on_goal_response(const GoalHandleFJT::SharedPtr & goal)
 {
   if (!goal) {
-    RCLCPP_ERROR(get_logger(), "Trajectory rejected by the controller");
+    // Usually the controller is loaded but not active yet (start-up). Do not retry at once: the watchdog asks
+    // for the next step in 0.5 s.
+    RCLCPP_WARN_THROTTLE(get_logger(), steady_clock_, 2000,
+      "Trajectory rejected by the controller (is it active?); retrying");
     pending_valid_ = false;
     finished_step_ = true;
-    request_next_step();
   }
 }
 
