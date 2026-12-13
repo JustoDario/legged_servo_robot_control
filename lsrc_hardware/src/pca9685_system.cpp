@@ -84,30 +84,16 @@ hardware_interface::CallbackReturn Pca9685SystemHardware::on_init(
     return hardware_interface::CallbackReturn::ERROR;
   }
 
-  commands_.assign(servos_.size(), std::numeric_limits<double>::quiet_NaN());
   last_sent_.assign(servos_.size(), std::numeric_limits<double>::quiet_NaN());
-  states_.resize(servos_.size());
-  for (size_t i = 0; i < servos_.size(); ++i) {states_[i] = servos_[i].initial;}
+  for (const auto & joint : info_.joints) {
+    interfaces_.push_back(joint.name + "/" + hardware_interface::HW_IF_POSITION);
+  }
   return hardware_interface::CallbackReturn::SUCCESS;
 }
 
-std::vector<hardware_interface::StateInterface> Pca9685SystemHardware::export_state_interfaces()
-{
-  std::vector<hardware_interface::StateInterface> out;
-  for (size_t i = 0; i < info_.joints.size(); ++i) {
-    out.emplace_back(info_.joints[i].name, hardware_interface::HW_IF_POSITION, &states_[i]);
-  }
-  return out;
-}
-
-std::vector<hardware_interface::CommandInterface> Pca9685SystemHardware::export_command_interfaces()
-{
-  std::vector<hardware_interface::CommandInterface> out;
-  for (size_t i = 0; i < info_.joints.size(); ++i) {
-    out.emplace_back(info_.joints[i].name, hardware_interface::HW_IF_POSITION, &commands_[i]);
-  }
-  return out;
-}
+// The state and command interfaces are exported by the framework from the URDF (get_command / set_state). The old
+// export_*_interfaces() with pointers to own vectors left the reported state stuck at its initial value with
+// ros2_control 4.x (Jazzy): the controllers then interpolated every trajectory from a stale pose.
 
 // Opens the boards and moves every servo to its initial position.
 hardware_interface::CallbackReturn Pca9685SystemHardware::on_activate(const rclcpp_lifecycle::State &)
@@ -128,8 +114,9 @@ hardware_interface::CallbackReturn Pca9685SystemHardware::on_activate(const rclc
     }
   }
   for (size_t i = 0; i < servos_.size(); ++i) {
-    commands_[i] = servos_[i].initial;
-    send(i, commands_[i]);
+    set_command(interfaces_[i], servos_[i].initial);
+    set_state(interfaces_[i], servos_[i].initial);
+    send(i, servos_[i].initial);
   }
   RCLCPP_INFO(logger_, "Activated: %zu servos on %zu board(s)%s", servos_.size(),
     dry_run_ ? 0 : boards_.size(), dry_run_ ? " (dry run)" : "");
@@ -152,9 +139,10 @@ hardware_interface::return_type Pca9685SystemHardware::write(const rclcpp::Time 
 {
   try {
     for (size_t i = 0; i < servos_.size(); ++i) {
-      if (std::isnan(commands_[i])) {continue;}
-      states_[i] = commands_[i];
-      if (commands_[i] != last_sent_[i]) {send(i, commands_[i]);}
+      const double command = get_command<double>(interfaces_[i]);
+      if (std::isnan(command)) {continue;}
+      set_state(interfaces_[i], command);  // open loop: the state is the last command
+      if (command != last_sent_[i]) {send(i, command);}
     }
   } catch (const std::exception & e) {
     RCLCPP_ERROR(logger_, "I2C write failed: %s", e.what());

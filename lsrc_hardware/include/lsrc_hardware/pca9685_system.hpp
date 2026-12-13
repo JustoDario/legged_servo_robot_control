@@ -41,8 +41,6 @@ class Pca9685SystemHardware : public hardware_interface::SystemInterface
 public:
   hardware_interface::CallbackReturn on_init(
     const hardware_interface::HardwareComponentInterfaceParams & params) override;
-  std::vector<hardware_interface::StateInterface> export_state_interfaces() override;
-  std::vector<hardware_interface::CommandInterface> export_command_interfaces() override;
   hardware_interface::CallbackReturn on_activate(const rclcpp_lifecycle::State & previous) override;
   hardware_interface::CallbackReturn on_deactivate(const rclcpp_lifecycle::State & previous) override;
   hardware_interface::return_type read(const rclcpp::Time & time, const rclcpp::Duration & period) override;
@@ -65,7 +63,8 @@ private:
   void send(size_t i, double command);
 
   std::vector<Servo> servos_;
-  std::vector<double> commands_, states_, last_sent_;
+  std::vector<std::string> interfaces_;  // "<joint>/position": the framework owns the state and command values
+  std::vector<double> last_sent_;
   std::map<uint8_t, std::unique_ptr<Pca9685>> boards_;
   std::string device_{"/dev/i2c-1"};
   double frequency_hz_{50.0};
