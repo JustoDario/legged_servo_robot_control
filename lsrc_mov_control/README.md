@@ -63,6 +63,7 @@ skipped and a warning names the leg and the target.
 | `movement.<name>.{duty_factor, frequency_hz, step_length_mm, step_height_mm}` | Gait of each movement. One step = half a gait cycle. |
 | `movement.<name>.standby_mm` | Optional standby for that movement (`n_legs * 3`). |
 | `movement.<name>.leg_step_scale` | Optional step length factor per leg (trim), e.g. `[0.85, 1.0]` to correct a robot that veers. |
+| `movement.<name>.step_out_mm` | Optional outward foot offset (mm, away from the body centre line) at touchdown, default 0. It grows during the swing (sine, so it opens early) and goes back to 0 linearly during the stance. Useful when the knee would hit the ground with the foot far forward: opening the first joint (hip abduction) lets the foot land further forward and push longer. |
 | `max_curvature` | Maximum arc curvature (1/m), default 5. |
 | `twist_timeout_s`, `linear_tolerance`, `angular_tolerance` | Teleoperation. With `teleop_twist_keyboard` use `twist_timeout_s` ≥ 0.6 (key repeat delay). |
 | `step_points_per_step`, `max_fifo`, `standby_step_s`, `transition_step_s`, `emote_hold_step_s` | Step resolution and timing. |

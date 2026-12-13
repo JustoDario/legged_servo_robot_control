@@ -121,6 +121,7 @@ void FootTrajectoryGenerator::initialize_parameters()
     m.step_height_mm = declare_parameter(p + "step_height_mm", m.step_height_mm);
     m.standby_mm = declare_parameter<std::vector<double>>(p + "standby_mm", std::vector<double>{});
     m.leg_step_scale = declare_parameter<std::vector<double>>(p + "leg_step_scale", std::vector<double>{});
+    m.step_out_mm = declare_parameter(p + "step_out_mm", m.step_out_mm);
     if (!m.leg_step_scale.empty() && m.leg_step_scale.size() != n) {
       throw std::runtime_error(p + "leg_step_scale must be empty or have one value per leg");
     }
@@ -290,17 +291,21 @@ void FootTrajectoryGenerator::generate_step(Cpg & cpg, Step & step)
       if (phase < 0.0) {phase += 2.0 * M_PI;}
       const double phi = phase / (2.0 * M_PI);
       const double len = cpg.params.step_length_mm * cpg.scale[leg];
-      double advance, lift = 0.0;
+      double advance, lift = 0.0, out;
       if (phi < duty) {
         advance = len / 2.0 - len * (phi / duty);
+        out = 1.0 - phi / duty;                 // closes linearly while the foot pushes back
       } else {
         const double v = (phi - duty) / (1.0 - duty);
         advance = -len / 2.0 + len * v;
         lift = cpg.params.step_height_mm * std::sin(M_PI * v);
+        out = std::sin(M_PI_2 * v);             // opens early in the swing, fully open at touchdown
       }
+      out *= cpg.params.step_out_mm * cpg.out_sign[leg];
       const size_t idx = leg * 3;
       point.positions[idx] = static_cast<float>(cpg.standby[idx] + advance * cpg.directions[leg][0]);
-      point.positions[idx + 1] = static_cast<float>(cpg.standby[idx + 1] + advance * cpg.directions[leg][1]);
+      point.positions[idx + 1] = static_cast<float>(
+        cpg.standby[idx + 1] + advance * cpg.directions[leg][1] + out);
       point.positions[idx + 2] = static_cast<float>(cpg.standby[idx + 2] + lift);
     }
     set_time(point, dt * static_cast<double>(i + 1));
@@ -392,6 +397,11 @@ void FootTrajectoryGenerator::build_cpg(MovementId id, double vx, double vy, dou
   cpg_.scale = cpg_.params.leg_step_scale.empty() ? std::vector<double>(n, 1.0) : cpg_.params.leg_step_scale;
   cpg_.phases = phases_;
   cpg_.standby = standby_positions();
+  cpg_.out_sign.assign(n, 0.0);
+  for (size_t leg = 0; leg < n; ++leg) {
+    const double y = robot_.legs[leg].origin_mm[1];
+    cpg_.out_sign[leg] = y > 0.0 ? 1.0 : (y < 0.0 ? -1.0 : 0.0);
+  }
   if (!cpg_.params.standby_mm.empty()) {
     cpg_.standby = cpg_.params.standby_mm;
     for (size_t leg = 0; leg < n; ++leg) {cpg_.standby[leg * 3 + 2] += height_offset_mm_;}

@@ -52,6 +52,7 @@ struct MovementParams
   double step_height_mm{20.0};
   std::vector<double> standby_mm;  // Optional standby for this movement (n_legs * 3); empty = default.
   std::vector<double> leg_step_scale;  // Optional step length factor per leg (trim); empty = all 1.
+  double step_out_mm{0.0};  // Outward foot offset at touchdown (opens during the swing, closes in stance).
 };
 
 // Central pattern generator state used to build the steps of the current movement.
@@ -62,6 +63,7 @@ struct Cpg
   std::vector<double> scale;                        // Step length factor of each leg.
   std::vector<double> phases;                       // Phase offset of each leg (rad).
   std::vector<double> standby;                      // n_legs * 3.
+  std::vector<double> out_sign;                     // Outward y direction of each leg (+1 left, -1 right).
 };
 
 /*
