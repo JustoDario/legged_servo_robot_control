@@ -32,6 +32,7 @@ KinematicTranslator::KinematicTranslator(const rclcpp::NodeOptions & options)
   rpy_limits_ = {declare_parameter("roll_limit_deg", 30.0) * deg,
     declare_parameter("pitch_limit_deg", 30.0) * deg, declare_parameter("yaw_limit_deg", 30.0) * deg};
   get_step_service_ = declare_parameter<std::string>("get_step_service", "ftg/get_step");
+  joint_velocity_scale_ = declare_parameter("joint_velocity_scale", joint_velocity_scale_);
 
   const auto plugin = declare_parameter<std::string>("ik_plugin", "");
   if (plugin.empty()) {
@@ -73,7 +74,11 @@ void KinematicTranslator::on_robot_description(const std_msgs::msg::String::Cons
       continue;
     }
     if (joint->limits && joint->type != urdf::Joint::CONTINUOUS) {
-      limits_[i] = {joint->limits->lower, joint->limits->upper};
+      limits_[i].min = joint->limits->lower;
+      limits_[i].max = joint->limits->upper;
+    }
+    if (joint->limits && joint->limits->velocity > 0.0) {
+      limits_[i].velocity = joint->limits->velocity;
     }
   }
   limits_from_urdf_ = true;
@@ -204,6 +209,15 @@ void KinematicTranslator::on_step_received(
       "No robot_description received yet: joint limits are not applied");
   }
 
+  std::string slowest;
+  const double slow = limit_joint_velocity(trajectory, slowest);
+  if (slow > 1.01) {
+    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
+      "Step slowed down x%.2f: joint %s would exceed %.0f%% of its velocity limit", slow, slowest.c_str(),
+      joint_velocity_scale_ * 100.0);
+  }
+  last_joints_ = trajectory.points.back().positions;
+
   const auto & end = trajectory.points.back().time_from_start;
   current_duration_s_ = end.sec + end.nanosec * 1e-9;
 
@@ -220,6 +234,41 @@ void KinematicTranslator::on_step_received(
   options.goal_response_callback = std::bind(&KinematicTranslator::on_goal_response, this, _1);
   options.result_callback = std::bind(&KinematicTranslator::on_action_result, this, _1);
   action_client_->async_send_goal(goal, options);
+}
+
+// Spreads the points of `trajectory` in time so that no joint moves faster than joint_velocity_scale x its URDF
+// velocity limit (the first segment starts at the last point sent). Returns how much longer the step became
+// (1 = unchanged) and the joint that needed most time.
+double KinematicTranslator::limit_joint_velocity(JointTrajectory & trajectory, std::string & slowest_joint) const
+{
+  if (joint_velocity_scale_ <= 0.0 || trajectory.points.empty()) {return 1.0;}
+  const auto to_s = [](const builtin_interfaces::msg::Duration & d) {return d.sec + d.nanosec * 1e-9;};
+  const double original_end = to_s(trajectory.points.back().time_from_start);
+  const std::vector<double> * prev = last_joints_.size() == joint_names_.size() ? &last_joints_ : nullptr;
+  double prev_original = 0.0, prev_new = 0.0, worst = 1.0;
+  for (auto & point : trajectory.points) {
+    const double t = to_s(point.time_from_start);
+    double dt = t - prev_original;
+    if (prev) {
+      for (size_t j = 0; j < point.positions.size(); ++j) {
+        if (limits_[j].velocity <= 0.0) {continue;}
+        const double needed = std::abs(point.positions[j] - (*prev)[j]) / (limits_[j].velocity * joint_velocity_scale_);
+        if (needed > dt + 1e-6) {
+          if (t - prev_original > 1e-6 && needed / (t - prev_original) > worst) {
+            worst = needed / (t - prev_original);
+            slowest_joint = joint_names_[j];
+          }
+          dt = needed;
+        }
+      }
+    }
+    prev_original = t;
+    prev_new += dt;
+    point.time_from_start.sec = static_cast<int32_t>(std::floor(prev_new));
+    point.time_from_start.nanosec = static_cast<uint32_t>((prev_new - std::floor(prev_new)) * 1e9);
+    prev = &point.positions;
+  }
+  return original_end > 0.0 ? prev_new / original_end : 1.0;
 }
 
 void KinematicTranslator::on_goal_response(const GoalHandleFJT::SharedPtr & goal)

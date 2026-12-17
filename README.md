@@ -32,6 +32,7 @@ cmd_vel ──► foot_trajectory_generator ──get_step──► kinematic_tr
 | [`lsrc_interfaces`](lsrc_interfaces/README.md) | `Step`, `StepPoint`, `GetStep`, `ExecuteEmote`, `Height`, `Orientation` |
 | [`lsrc_mov_control`](lsrc_mov_control/README.md) | FTG and KT nodes, `LegIK` plugin interface, `create_robot_package` generator, launch file |
 | [`lsrc_hardware`](lsrc_hardware/README.md) | `lsrc_hardware/Pca9685SystemHardware` (several boards, per-joint channel, pulse range, offset, direction) |
+| [`lsrc_gait_tuner_gui`](lsrc_gait_tuner_gui/README.md) | Desktop GUI (Qt) to tune the gait live with `gait_tuner`. Only needed on your computer, not on the robot |
 
 ## Installation
 
@@ -84,6 +85,28 @@ ros2 launch lsrc_mov_control lsrc_movement.launch.py robot_name:=my_robot \
 
 To run on the real robot, add `lsrc_hardware/Pca9685SystemHardware` as the `ros2_control` hardware plugin
 of your URDF (see [`lsrc_hardware`](lsrc_hardware/README.md)); the locomotion side does not change.
+
+### Tune the gait on the real robot
+
+A gait tuned in simulation rarely works as well on a real floor (the feet slip, the servos lag). The **gait
+tuner** keeps the robot doing one movement while you change its gait from a GUI on your computer; each change is
+applied at the next step, and "Save" writes a parameters file that you then load with `gait_file:=`.
+
+```bash
+# On the robot (controllers up, WITHOUT lsrc_movement.launch.py): gait_tuner + KT
+ros2 launch lsrc_mov_control lsrc_gait_tuner.launch.py robot_name:=my_robot \
+  params_file:=/path/my_robot_locomotion.yaml gait_file:=/path/my_robot_gait_real.yaml \
+  output_file:=/path/my_robot_gait_real.yaml
+# On your computer (same ROS_DOMAIN_ID and network as the robot)
+ros2 launch lsrc_gait_tuner_gui gait_tuner_gui.launch.py robot_name:=my_robot
+# Afterwards, normal locomotion with the tuned gait
+ros2 launch lsrc_mov_control lsrc_movement.launch.py robot_name:=my_robot \
+  params_file:=/path/my_robot_locomotion.yaml gait_file:=/path/my_robot_gait_real.yaml
+```
+
+With the tuned gait, the size of `cmd_vel` sets the speed (`speed.*` in
+[`lsrc_mov_control`](lsrc_mov_control/README.md)): faster or slower than tuned, within safe limits and with a ramp,
+and never faster than the servos (the KT slows down any step that would exceed the URDF joint velocity).
 
 ## Add your robot (5 steps)
 

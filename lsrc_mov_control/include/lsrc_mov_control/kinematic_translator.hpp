@@ -35,6 +35,8 @@ using JointTrajectory = trajectory_msgs::msg::JointTrajectory;
   - Converts every foot position to joint angles with the robot's IK plugin (`ik_plugin`).
   - Clamps the angles to the joint limits of the URDF and sends the trajectory to the
     JointTrajectoryController. The next step is requested when the controller finishes.
+  - Never asks a joint to move faster than joint_velocity_scale x its URDF velocity limit: if a step is too fast,
+    its points are spread out in time (the step is slowed down, the path is the same).
 */
 class KinematicTranslator : public rclcpp::Node
 {
@@ -46,6 +48,7 @@ private:
   {
     double min{-std::numeric_limits<double>::infinity()};
     double max{std::numeric_limits<double>::infinity()};
+    double velocity{0.0};   // rad/s from the URDF; 0 = unknown.
   };
 
   void on_robot_description(const std_msgs::msg::String::ConstSharedPtr msg);
@@ -55,6 +58,7 @@ private:
   void on_goal_response(const GoalHandleFJT::SharedPtr & goal);
   void on_action_result(const GoalHandleFJT::WrappedResult & result);
   void watchdog_callback();
+  double limit_joint_velocity(JointTrajectory & trajectory, std::string & slowest_joint) const;
   bool solve_leg(
     const LegConfig & leg, const std::array<double, 3> & foot, const lsrc_interfaces::msg::Step & step,
     std::vector<double> & joints);
@@ -77,6 +81,7 @@ private:
   bool apply_body_rpy_{true};
   std::array<double, 3> rpy_limits_{0.5, 0.5, 0.5};
   std::string get_step_service_;
+  double joint_velocity_scale_{0.9};
 
   // State
   bool movement_enabled_{false};
@@ -91,6 +96,7 @@ private:
   std::array<double, 3> current_rpy_{}, pending_rpy_{};
   double current_height_{0.0}, pending_height_{0.0};
   bool current_valid_{false}, pending_valid_{false};
+  std::vector<double> last_joints_;   // Last point sent to the controller (start of the next step).
 };
 
 }  // namespace lsrc_mov_control

@@ -22,6 +22,7 @@
 #include "lsrc_interfaces/msg/orientation.hpp"
 #include "lsrc_interfaces/msg/step.hpp"
 #include "lsrc_interfaces/srv/get_step.hpp"
+#include "lsrc_mov_control/gait.hpp"
 #include "lsrc_mov_control/robot_config.hpp"
 
 namespace lsrc_mov_control
@@ -36,40 +37,11 @@ using Orientation = lsrc_interfaces::msg::Orientation;
 using EmoteAction = lsrc_interfaces::action::ExecuteEmote;
 using GoalHandleEmote = rclcpp_action::ServerGoalHandle<EmoteAction>;
 
-enum class MovementId : uint8_t
-{
-  STANDBY = 0, FORWARD = 1, BACKWARD = 2, SIDE_LEFT = 3, SIDE_RIGHT = 4, SPIN_RIGHT = 5, SPIN_LEFT = 6,
-  D_FRONT_LEFT = 7, D_FRONT_RIGHT = 8, D_BACK_LEFT = 9, D_BACK_RIGHT = 10, EMOTE = 11
-};
-
-// Gait parameters of one movement (`movement.<name>.*`).
-struct MovementParams
-{
-  bool enabled{false};
-  double duty_factor{0.75};      // Fraction of the cycle each foot is on the ground.
-  double frequency_hz{1.0};      // Gait cycles per second (one cycle = two steps).
-  double step_length_mm{60.0};
-  double step_height_mm{20.0};
-  std::vector<double> standby_mm;  // Optional standby for this movement (n_legs * 3); empty = default.
-  std::vector<double> leg_step_scale;  // Optional step length factor per leg (trim); empty = all 1.
-  double step_out_mm{0.0};  // Outward foot offset at touchdown (opens during the swing, closes in stance).
-};
-
-// Central pattern generator state used to build the steps of the current movement.
-struct Cpg
-{
-  MovementParams params;
-  std::vector<std::array<double, 2>> directions;  // Body direction (x, y) of each leg.
-  std::vector<double> scale;                        // Step length factor of each leg.
-  std::vector<double> phases;                       // Phase offset of each leg (rad).
-  std::vector<double> standby;                      // n_legs * 3.
-  std::vector<double> out_sign;                     // Outward y direction of each leg (+1 left, -1 right).
-};
-
 /*
   FootTrajectoryGenerator (FTG)
   - Maps cmd_vel to a movement (forward, spin...) and its gait parameters.
   - Generates steps (foot positions in mm) with a CPG and keeps them in a FIFO.
+  - Speed: the size of cmd_vel scales the gait frequency (`speed.*`), within safe limits and with a ramp.
   - Gives the next step to whoever calls `get_step` (the kinematic translator).
   - Plays emotes (foot trajectories loaded from the robot's emotes file) through an action.
 */
@@ -94,7 +66,9 @@ private:
   // Movement mapping
   MovementId classify(const Twist & twist) const;
   const MovementParams * params_for(MovementId id) const;
-  void build_cpg(MovementId id, double vx, double vy, double wz);
+  void build_cpg(MovementId id, double vx, double vy);
+  double target_speed_factor(MovementId id, const Twist & twist) const;
+  double step_frequency(const Cpg & cpg, double factor) const;
 
   // FIFO
   void push_step(const Step & step);
@@ -128,6 +102,7 @@ private:
   // State
   std::mutex mtx_;
   MovementId movement_{MovementId::STANDBY};
+  MovementId cpg_id_{MovementId::STANDBY};   // Movement of cpg_ (kept while in standby).
   Cpg cpg_;
   double global_phase_{0.0};
   double generation_phase_{0.0};
@@ -140,7 +115,14 @@ private:
   std::array<double, 3> rpy_{0.0, 0.0, 0.0};
 
   std::vector<Step> fifo_;
+  std::vector<double> fifo_factor_;   // Speed factor each step of the FIFO was generated with.
   size_t head_{0}, tail_{0}, size_{0};
+
+  // Speed (frequency factor): `target` from cmd_vel, `generation` of the last generated step, `executing` of the
+  // step being executed. The factor moves towards the target by at most speed_ramp_per_s_ per second of gait.
+  double speed_target_{1.0};
+  double speed_generation_{1.0};
+  double speed_executing_{1.0};
 
   // Emotes
   std::map<std::string, Step> emotes_;
@@ -161,6 +143,14 @@ private:
   double transition_step_s_{0.25};
   double hold_step_s_{0.2};
   double max_curvature_{5.0};
+  bool speed_enabled_{true};
+  double speed_ref_linear_{0.5};
+  double speed_ref_angular_{1.0};
+  double speed_min_factor_{0.5};
+  double speed_max_factor_{2.0};
+  double speed_start_factor_{0.5};
+  double speed_ramp_per_s_{0.5};
+  double speed_max_frequency_hz_{2.0};
 
   // ROS objects
   rclcpp::TimerBase::SharedPtr watchdog_timer_;

@@ -22,16 +22,6 @@ namespace
 {
 constexpr double kEps = 1e-3;
 
-const std::vector<std::pair<std::string, std::vector<MovementId>>> kMovementNames = {
-  {"forward", {MovementId::FORWARD}},
-  {"backward", {MovementId::BACKWARD}},
-  {"side_left", {MovementId::SIDE_LEFT}},
-  {"side_right", {MovementId::SIDE_RIGHT}},
-  {"spin_left", {MovementId::SPIN_LEFT}},
-  {"spin_right", {MovementId::SPIN_RIGHT}},
-  {"diagonal", {MovementId::D_FRONT_LEFT, MovementId::D_FRONT_RIGHT, MovementId::D_BACK_LEFT,
-      MovementId::D_BACK_RIGHT}},
-};
 }  // namespace
 
 FootTrajectoryGenerator::FootTrajectoryGenerator(const rclcpp::NodeOptions & options)
@@ -45,6 +35,7 @@ FootTrajectoryGenerator::FootTrajectoryGenerator(const rclcpp::NodeOptions & opt
 
   current_positions_ = standby_positions();
   fifo_.resize(max_fifo_);
+  fifo_factor_.assign(max_fifo_, 1.0);
   Step init_step;
   generate_standby_step(init_step);
   push_step(init_step);
@@ -76,12 +67,18 @@ FootTrajectoryGenerator::FootTrajectoryGenerator(const rclcpp::NodeOptions & opt
   watchdog_timer_ = create_wall_timer(period, std::bind(&FootTrajectoryGenerator::watchdog_callback, this));
 
   std::string enabled;
-  for (const auto & [name, ids] : kMovementNames) {
+  for (const auto & [name, ids] : movement_names()) {
     if (movements_.at(ids.front()).enabled) {enabled += name + " ";}
   }
   RCLCPP_INFO(
     get_logger(), "FTG ready: %zu legs (%s), movements: %s, emotes: %zu", robot_.n_legs(),
     robot_.configuration.c_str(), enabled.c_str(), emotes_.size());
+  if (speed_enabled_) {
+    RCLCPP_INFO(
+      get_logger(), "Speed: x%.2f at %.2f m/s (%.2f rad/s), factor %.2f-%.2f, ramp %.2f/s, max %.2f Hz",
+      1.0, speed_ref_linear_, speed_ref_angular_, speed_min_factor_, speed_max_factor_, speed_ramp_per_s_,
+      speed_max_frequency_hz_);
+  }
 }
 
 void FootTrajectoryGenerator::initialize_parameters()
@@ -107,36 +104,23 @@ void FootTrajectoryGenerator::initialize_parameters()
     throw std::runtime_error("gait_phases must have one value per leg");
   }
 
-  std::vector<std::string> all_names;
-  for (const auto & m : kMovementNames) {all_names.push_back(m.first);}
-  const auto enabled = declare_parameter<std::vector<std::string>>("movements_enabled", all_names);
+  movements_ = declare_movement_params(*this, n);
 
-  for (const auto & [name, ids] : kMovementNames) {
-    const std::string p = "movement." + name + ".";
-    MovementParams m;
-    m.enabled = std::find(enabled.begin(), enabled.end(), name) != enabled.end();
-    m.duty_factor = declare_parameter(p + "duty_factor", m.duty_factor);
-    m.frequency_hz = declare_parameter(p + "frequency_hz", m.frequency_hz);
-    m.step_length_mm = declare_parameter(p + "step_length_mm", m.step_length_mm);
-    m.step_height_mm = declare_parameter(p + "step_height_mm", m.step_height_mm);
-    m.standby_mm = declare_parameter<std::vector<double>>(p + "standby_mm", std::vector<double>{});
-    m.leg_step_scale = declare_parameter<std::vector<double>>(p + "leg_step_scale", std::vector<double>{});
-    m.step_out_mm = declare_parameter(p + "step_out_mm", m.step_out_mm);
-    if (!m.leg_step_scale.empty() && m.leg_step_scale.size() != n) {
-      throw std::runtime_error(p + "leg_step_scale must be empty or have one value per leg");
-    }
-    if (m.duty_factor <= 0.0 || m.duty_factor >= 1.0 || m.frequency_hz <= 0.0) {
-      throw std::runtime_error(p + "duty_factor must be in (0, 1) and frequency_hz > 0");
-    }
-    if (!m.standby_mm.empty() && m.standby_mm.size() != n * 3) {
-      throw std::runtime_error(p + "standby_mm must be empty or have n_legs * 3 values");
-    }
-    for (auto id : ids) {movements_[id] = m;}
-  }
-  for (const auto & name : enabled) {
-    if (std::none_of(kMovementNames.begin(), kMovementNames.end(), [&](auto & m) {return m.first == name;})) {
-      throw std::runtime_error("movements_enabled: unknown movement '" + name + "'");
-    }
+  // Speed: the size of cmd_vel scales the frequency of the gait of each movement. At speed.reference_linear
+  // (m/s; spins: speed.reference_angular rad/s) the gait runs as tuned (factor 1).
+  speed_enabled_ = declare_parameter("speed.enabled", speed_enabled_);
+  speed_ref_linear_ = declare_parameter("speed.reference_linear", speed_ref_linear_);
+  speed_ref_angular_ = declare_parameter("speed.reference_angular", speed_ref_angular_);
+  speed_min_factor_ = declare_parameter("speed.min_factor", speed_min_factor_);
+  speed_max_factor_ = declare_parameter("speed.max_factor", speed_max_factor_);
+  speed_start_factor_ = declare_parameter("speed.start_factor", speed_start_factor_);
+  speed_ramp_per_s_ = declare_parameter("speed.ramp_per_s", speed_ramp_per_s_);
+  speed_max_frequency_hz_ = declare_parameter("speed.max_frequency_hz", speed_max_frequency_hz_);
+  if (speed_ref_linear_ <= 0.0 || speed_ref_angular_ <= 0.0 || speed_min_factor_ <= 0.0 ||
+    speed_max_factor_ < speed_min_factor_ || speed_ramp_per_s_ <= 0.0 || speed_max_frequency_hz_ <= 0.0)
+  {
+    throw std::runtime_error(
+      "speed.*: reference_* > 0, 0 < min_factor <= max_factor, ramp_per_s > 0 and max_frequency_hz > 0");
   }
 
   const auto emotes_file = declare_parameter<std::string>("emotes_file", "");
@@ -236,6 +220,7 @@ void FootTrajectoryGenerator::push_step(const Step & step)
 {
   if (size_ >= max_fifo_) {return;}
   fifo_[tail_] = step;
+  fifo_factor_[tail_] = speed_generation_;
   tail_ = (tail_ + 1) % max_fifo_;
   ++size_;
 }
@@ -244,6 +229,7 @@ bool FootTrajectoryGenerator::pop_step(Step & step)
 {
   if (size_ == 0) {return false;}
   step = fifo_[head_];
+  speed_executing_ = fifo_factor_[head_];
   head_ = (head_ + 1) % max_fifo_;
   --size_;
   if (!step.no_movement) {
@@ -257,11 +243,16 @@ void FootTrajectoryGenerator::clear_buffer()
 {
   head_ = tail_ = size_ = 0;
   generation_phase_ = global_phase_;
+  speed_generation_ = speed_executing_;
 }
 
 void FootTrajectoryGenerator::refill_buffer()
 {
   while (size_ < max_fifo_) {
+    // Ramp: the factor moves towards the target by at most ramp_per_s per second of the step it starts.
+    const double dt = 1.0 / (2.0 * step_frequency(cpg_, speed_generation_));
+    const double max_change = speed_ramp_per_s_ * dt;
+    speed_generation_ += std::clamp(speed_target_ - speed_generation_, -max_change, max_change);
     Step s;
     generate_step(cpg_, s);
     push_step(s);
@@ -274,43 +265,36 @@ void FootTrajectoryGenerator::refill_buffer()
 // relative to the body) while its phase is below the duty factor, then swing (lifted, moving forwards).
 void FootTrajectoryGenerator::generate_step(Cpg & cpg, Step & step)
 {
-  const size_t n = robot_.n_legs();
   const double phase_inc = M_PI / static_cast<double>(step_resolution_);
-  const double t_step = 1.0 / (2.0 * cpg.params.frequency_hz);
+  const double t_step = 1.0 / (2.0 * step_frequency(cpg, speed_generation_));
   const double dt = t_step / static_cast<double>(step_resolution_);
-  const double duty = cpg.params.duty_factor;
 
   step.points.clear();
   step.no_movement = false;
   for (size_t i = 0; i < step_resolution_; ++i) {
     generation_phase_ += phase_inc;
     StepPoint point;
-    point.positions.resize(n * 3);
-    for (size_t leg = 0; leg < n; ++leg) {
-      double phase = std::fmod(generation_phase_ + cpg.phases[leg], 2.0 * M_PI);
-      if (phase < 0.0) {phase += 2.0 * M_PI;}
-      const double phi = phase / (2.0 * M_PI);
-      const double len = cpg.params.step_length_mm * cpg.scale[leg];
-      double advance, lift = 0.0, out;
-      if (phi < duty) {
-        advance = len / 2.0 - len * (phi / duty);
-        out = 1.0 - phi / duty;                 // closes linearly while the foot pushes back
-      } else {
-        const double v = (phi - duty) / (1.0 - duty);
-        advance = -len / 2.0 + len * v;
-        lift = cpg.params.step_height_mm * std::sin(M_PI * v);
-        out = std::sin(M_PI_2 * v);             // opens early in the swing, fully open at touchdown
-      }
-      out *= cpg.params.step_out_mm * cpg.out_sign[leg];
-      const size_t idx = leg * 3;
-      point.positions[idx] = static_cast<float>(cpg.standby[idx] + advance * cpg.directions[leg][0]);
-      point.positions[idx + 1] = static_cast<float>(
-        cpg.standby[idx + 1] + advance * cpg.directions[leg][1] + out);
-      point.positions[idx + 2] = static_cast<float>(cpg.standby[idx + 2] + lift);
-    }
+    const auto pos = gait_positions(cpg, generation_phase_);
+    point.positions.assign(pos.begin(), pos.end());
     set_time(point, dt * static_cast<double>(i + 1));
     step.points.push_back(point);
   }
+}
+
+// Frequency of the gait with speed factor `factor`, never above speed.max_frequency_hz.
+double FootTrajectoryGenerator::step_frequency(const Cpg & cpg, double factor) const
+{
+  const double f = cpg.params.frequency_hz * (speed_enabled_ ? factor : 1.0);
+  return std::min(f, std::max(speed_max_frequency_hz_, cpg.params.frequency_hz));
+}
+
+// Speed factor asked by cmd_vel: size of the command over the reference speed, within [min, max]_factor.
+double FootTrajectoryGenerator::target_speed_factor(MovementId id, const Twist & t) const
+{
+  if (!speed_enabled_) {return 1.0;}
+  const double ratio = (id == MovementId::SPIN_LEFT || id == MovementId::SPIN_RIGHT) ?
+    std::abs(t.angular.z) / speed_ref_angular_ : std::hypot(t.linear.x, t.linear.y) / speed_ref_linear_;
+  return std::clamp(ratio, speed_min_factor_, speed_max_factor_);
 }
 
 void FootTrajectoryGenerator::generate_standby_step(Step & step)
@@ -390,63 +374,9 @@ const MovementParams * FootTrajectoryGenerator::params_for(MovementId id) const
   return it == movements_.end() ? nullptr : &it->second;
 }
 
-void FootTrajectoryGenerator::build_cpg(MovementId id, double vx, double vy, double wz)
+void FootTrajectoryGenerator::build_cpg(MovementId id, double vx, double vy)
 {
-  const size_t n = robot_.n_legs();
-  cpg_.params = *params_for(id);
-  cpg_.scale = cpg_.params.leg_step_scale.empty() ? std::vector<double>(n, 1.0) : cpg_.params.leg_step_scale;
-  cpg_.phases = phases_;
-  cpg_.standby = standby_positions();
-  cpg_.out_sign.assign(n, 0.0);
-  for (size_t leg = 0; leg < n; ++leg) {
-    const double y = robot_.legs[leg].origin_mm[1];
-    cpg_.out_sign[leg] = y > 0.0 ? 1.0 : (y < 0.0 ? -1.0 : 0.0);
-  }
-  if (!cpg_.params.standby_mm.empty()) {
-    cpg_.standby = cpg_.params.standby_mm;
-    for (size_t leg = 0; leg < n; ++leg) {cpg_.standby[leg * 3 + 2] += height_offset_mm_;}
-  }
-
-  cpg_.directions.assign(n, {0.0, 0.0});
-  std::array<double, 2> common{0.0, 0.0};
-  switch (id) {
-    case MovementId::FORWARD: common = {1.0, 0.0}; break;
-    case MovementId::BACKWARD: common = {-1.0, 0.0}; break;
-    case MovementId::SIDE_LEFT: common = {0.0, 1.0}; break;
-    case MovementId::SIDE_RIGHT: common = {0.0, -1.0}; break;
-    case MovementId::SPIN_LEFT:
-    case MovementId::SPIN_RIGHT: {
-        // Each leg moves along the tangent of the circle through its origin (body origin = centre).
-        const double sign = id == MovementId::SPIN_LEFT ? 1.0 : -1.0;
-        for (const auto & leg : robot_.legs) {
-          const double tx = -leg.origin_mm[1], ty = leg.origin_mm[0];
-          const double norm = std::hypot(tx, ty);
-          if (norm > kEps) {cpg_.directions[leg.index] = {sign * tx / norm, sign * ty / norm};}
-        }
-        return;
-      }
-    default: {
-        const double norm = std::hypot(vx, vy);
-        if (norm > kEps) {common = {vx / norm, vy / norm};}
-      }
-  }
-  cpg_.directions.assign(n, common);
-
-  // Arc (forward/backward while turning): each leg follows the velocity of its origin, v + w x r, so the
-  // outer legs make longer steps than the inner ones.
-  if ((id == MovementId::FORWARD || id == MovementId::BACKWARD) && curvature_ != 0.0) {
-    const double sign = vx >= 0.0 ? 1.0 : -1.0;
-    (void)wz;
-    for (const auto & leg : robot_.legs) {
-      const double px = sign * (1.0 - curvature_ * leg.origin_mm[1] / 1000.0);
-      const double py = sign * curvature_ * leg.origin_mm[0] / 1000.0;
-      const double norm = std::hypot(px, py);
-      if (norm > kEps) {
-        cpg_.directions[leg.index] = {px / norm, py / norm};
-        cpg_.scale[leg.index] *= norm;
-      }
-    }
-  }
+  cpg_ = make_cpg(robot_, *params_for(id), phases_, id, vx, vy, curvature_, standby_positions(), height_offset_mm_);
 }
 
 // ---------------- Callbacks ----------------
@@ -474,17 +404,32 @@ void FootTrajectoryGenerator::twist_callback(const Twist::ConstSharedPtr msg)
   if ((id == MovementId::FORWARD || id == MovementId::BACKWARD) && std::abs(msg->angular.z) >= ang_tol_) {
     curvature = std::clamp(msg->angular.z / msg->linear.x, -max_curvature_, max_curvature_);
   }
+  const double target = target_speed_factor(id, *msg);
   if (id != movement_ || !first_twist_received_ || std::abs(curvature - curvature_) > 0.05) {
+    const bool from_standby = movement_ == MovementId::STANDBY || movement_ == MovementId::EMOTE;
     movement_ = id;
     curvature_ = curvature;
     clear_buffer();
-    build_cpg(id, msg->linear.x, msg->linear.y, msg->angular.z);
+    // Start (or change direction) slowly and speed up with the ramp. An arc that only changes its curvature
+    // keeps the current speed.
+    if (from_standby || id != cpg_id_) {
+      speed_executing_ = speed_generation_ = std::min(target, speed_start_factor_);
+    }
+    speed_target_ = target;
+    cpg_id_ = id;
+    build_cpg(id, msg->linear.x, msg->linear.y);
     // Move smoothly to the standby of this movement before the first gait step.
     Step transition;
     generate_transition_step(transition, cpg_.standby);
     push_step(transition);
     refill_buffer();
     movement_enabled_switch(true);
+  } else if (std::abs(target - speed_target_) > 0.01) {
+    // Same movement, other speed: regenerate the queued steps from the step being executed, with the ramp.
+    speed_target_ = target;
+    clear_buffer();
+    refill_buffer();
+    RCLCPP_INFO(get_logger(), "Speed factor -> %.2f", target);
   }
   first_twist_received_ = true;
 }

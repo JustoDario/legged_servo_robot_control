@@ -26,7 +26,9 @@ set(dependencies
 
 add_library(${PROJECT_NAME} SHARED
   src/robot_config.cpp
+  src/gait.cpp
   src/foot_trajectory_generator.cpp
+  src/gait_tuner.cpp
   src/kinematic_translator.cpp
 )
 target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
@@ -40,11 +42,13 @@ add_executable(foot_trajectory_generator src/foot_trajectory_generator_main.cpp)
 target_link_libraries(foot_trajectory_generator ${PROJECT_NAME})
 add_executable(kinematic_translator src/kinematic_translator_main.cpp)
 target_link_libraries(kinematic_translator ${PROJECT_NAME})
+add_executable(gait_tuner src/gait_tuner_main.cpp)
+target_link_libraries(gait_tuner ${PROJECT_NAME})
 
 install(DIRECTORY include/ DESTINATION include/${PROJECT_NAME})
 install(TARGETS ${PROJECT_NAME} EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
-install(TARGETS foot_trajectory_generator kinematic_translator DESTINATION lib/${PROJECT_NAME})
+install(TARGETS foot_trajectory_generator kinematic_translator gait_tuner DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS scripts/create_robot_package DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch templates DESTINATION share/${PROJECT_NAME})
 
