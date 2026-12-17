@@ -38,6 +38,8 @@ hardware_interface::CallbackReturn Pca9685SystemHardware::on_init(
     device_ = param(info_.hardware_parameters, "i2c_device", device_);
     frequency_hz_ = std::stod(param(info_.hardware_parameters, "pwm_frequency_hz", "50"));
     dry_run_ = to_bool(param(info_.hardware_parameters, "dry_run", "false"));
+    const std::string release = param(info_.hardware_parameters, "release_below", "");
+    if (!release.empty()) {release_below_ = std::stod(release);}
 
     for (const auto & joint : info_.joints) {
       if (joint.command_interfaces.size() != 1 ||
@@ -162,7 +164,7 @@ double Pca9685SystemHardware::pulse_us(const Servo & s, double command) const
 
 void Pca9685SystemHardware::send(size_t i, double command)
 {
-  const double us = pulse_us(servos_[i], command);
+  const double us = command < release_below_ ? 0.0 : pulse_us(servos_[i], command);
   last_sent_[i] = command;
   if (dry_run_) {
     RCLCPP_DEBUG(logger_, "%s: %.3f rad -> %.0f us", info_.joints[i].name.c_str(), command, us);

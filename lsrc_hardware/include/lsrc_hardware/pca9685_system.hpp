@@ -4,6 +4,7 @@
 #ifndef LSRC_HARDWARE__PCA9685_SYSTEM_HPP_
 #define LSRC_HARDWARE__PCA9685_SYSTEM_HPP_
 
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -69,6 +70,8 @@ private:
   std::string device_{"/dev/i2c-1"};
   double frequency_hz_{50.0};
   bool dry_run_{false};
+  // Commands below this value turn the servo output off (no pulse: the servo goes limp). Disabled by default.
+  double release_below_{-std::numeric_limits<double>::infinity()};
   rclcpp::Logger logger_{rclcpp::get_logger("Pca9685SystemHardware")};
 };
 

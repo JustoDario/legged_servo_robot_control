@@ -9,6 +9,8 @@
 - On activation every servo moves to the `initial_value` of its position state interface (use the same
   pose as in simulation). On deactivation the servos keep their last position.
 - `dry_run: true` runs without I2C (only logs), to test the configuration on a PC.
+- `release_below: <value>` (optional): a joint command below this value turns that servo output off (no pulse, the
+  servo goes limp) instead of moving it. Used to release a servo from a GUI, e.g. by a servo range calibration.
 
 ## Example (`ros2_control` xacro)
 
