@@ -146,6 +146,7 @@ void KinematicTranslator::request_next_step()
   }
   finished_step_ = false;
   last_request_time_ = steady_clock_.now();
+  const uint64_t seq = ++step_seq_;
 
   auto request = std::make_shared<lsrc_interfaces::srv::GetStep::Request>();
   if (current_valid_) {
@@ -156,13 +157,16 @@ void KinematicTranslator::request_next_step()
     request->current_rpy.z = current_rpy_[2];
   }
   get_step_client_->async_send_request(
-    request, std::bind(&KinematicTranslator::on_step_received, this, _1));
+    request, [this, seq](rclcpp::Client<lsrc_interfaces::srv::GetStep>::SharedFuture future) {
+      on_step_received(future, seq);
+    });
 }
 
 void KinematicTranslator::on_step_received(
-  rclcpp::Client<lsrc_interfaces::srv::GetStep>::SharedFuture future)
+  rclcpp::Client<lsrc_interfaces::srv::GetStep>::SharedFuture future, uint64_t seq)
 {
   auto res = future.get();
+  if (seq != step_seq_) {return;}   // Answer to a step the watchdog already gave up on.
   pending_valid_ = false;
   if (!res || !res->available || res->step.points.empty()) {
     finished_step_ = true;
@@ -231,8 +235,8 @@ void KinematicTranslator::on_step_received(
   FollowJointTrajectory::Goal goal;
   goal.trajectory = trajectory;
   rclcpp_action::Client<FollowJointTrajectory>::SendGoalOptions options;
-  options.goal_response_callback = std::bind(&KinematicTranslator::on_goal_response, this, _1);
-  options.result_callback = std::bind(&KinematicTranslator::on_action_result, this, _1);
+  options.goal_response_callback = [this, seq](const GoalHandleFJT::SharedPtr & goal) {on_goal_response(goal, seq);};
+  options.result_callback = [this, seq](const GoalHandleFJT::WrappedResult & result) {on_action_result(result, seq);};
   action_client_->async_send_goal(goal, options);
 }
 
@@ -271,8 +275,9 @@ double KinematicTranslator::limit_joint_velocity(JointTrajectory & trajectory, s
   return original_end > 0.0 ? prev_new / original_end : 1.0;
 }
 
-void KinematicTranslator::on_goal_response(const GoalHandleFJT::SharedPtr & goal)
+void KinematicTranslator::on_goal_response(const GoalHandleFJT::SharedPtr & goal, uint64_t seq)
 {
+  if (seq != step_seq_) {return;}
   if (!goal) {
     // Usually the controller is loaded but not active yet (start-up). Do not retry at once: the watchdog asks
     // for the next step in 0.5 s.
@@ -283,8 +288,11 @@ void KinematicTranslator::on_goal_response(const GoalHandleFJT::SharedPtr & goal
   }
 }
 
-void KinematicTranslator::on_action_result(const GoalHandleFJT::WrappedResult & result)
+void KinematicTranslator::on_action_result(const GoalHandleFJT::WrappedResult & result, uint64_t seq)
 {
+  // A step the watchdog gave up on ends ABORTED when the next goal preempts it: ignore it, or a second chain of
+  // steps would start and the two would preempt each other forever.
+  if (seq != step_seq_) {return;}
   if (result.code == rclcpp_action::ResultCode::SUCCEEDED) {
     if (pending_valid_) {
       current_feet_ = pending_feet_;

@@ -54,9 +54,10 @@ private:
   void on_robot_description(const std_msgs::msg::String::ConstSharedPtr msg);
   void on_movement_enabled(const std_msgs::msg::Bool::ConstSharedPtr msg);
   void request_next_step();
-  void on_step_received(rclcpp::Client<lsrc_interfaces::srv::GetStep>::SharedFuture future);
-  void on_goal_response(const GoalHandleFJT::SharedPtr & goal);
-  void on_action_result(const GoalHandleFJT::WrappedResult & result);
+  // `seq` is the step_seq_ of the request that started the step: answers of older steps are ignored.
+  void on_step_received(rclcpp::Client<lsrc_interfaces::srv::GetStep>::SharedFuture future, uint64_t seq);
+  void on_goal_response(const GoalHandleFJT::SharedPtr & goal, uint64_t seq);
+  void on_action_result(const GoalHandleFJT::WrappedResult & result, uint64_t seq);
   void watchdog_callback();
   double limit_joint_velocity(JointTrajectory & trajectory, std::string & slowest_joint) const;
   bool solve_leg(
@@ -86,6 +87,9 @@ private:
   // State
   bool movement_enabled_{false};
   bool finished_step_{true};
+  // Increased on every step request. When the watchdog gives up on a step, the old step's late answers (the
+  // service response, or the ABORTED result when the new goal preempts it) must not start a second chain of steps.
+  uint64_t step_seq_{0};
   rclcpp::Clock steady_clock_{RCL_STEADY_TIME};  // Watchdog: independent of sim time.
   rclcpp::Time last_request_time_;
   double current_duration_s_{1.5};
