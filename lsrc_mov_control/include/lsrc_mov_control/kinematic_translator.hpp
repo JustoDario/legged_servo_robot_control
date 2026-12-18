@@ -59,6 +59,8 @@ private:
   void on_goal_response(const GoalHandleFJT::SharedPtr & goal, uint64_t seq);
   void on_action_result(const GoalHandleFJT::WrappedResult & result, uint64_t seq);
   void watchdog_callback();
+  // Stops the step being executed where the robot is now (movement disabled in the middle of a step).
+  void abort_step();
   double limit_joint_velocity(JointTrajectory & trajectory, std::string & slowest_joint) const;
   bool solve_leg(
     const LegConfig & leg, const std::array<double, 3> & foot, const lsrc_interfaces::msg::Step & step,
@@ -101,6 +103,17 @@ private:
   double current_height_{0.0}, pending_height_{0.0};
   bool current_valid_{false}, pending_valid_{false};
   std::vector<double> last_joints_;   // Last point sent to the controller (start of the next step).
+
+  // Step being executed, to stop it in the middle (abort_step): its trajectory as sent, the feet of each point,
+  // where it started and when, and the controller goal.
+  JointTrajectory sent_trajectory_;
+  std::vector<std::vector<float>> sent_feet_;
+  std::vector<double> sent_start_joints_;
+  std::vector<float> sent_start_feet_;
+  rclcpp::Time sent_time_;
+  uint64_t sent_seq_{0};
+  GoalHandleFJT::SharedPtr goal_handle_;
+  uint64_t aborted_seq_{0};
 };
 
 }  // namespace lsrc_mov_control

@@ -93,6 +93,7 @@ private:
   void handle_emote_accepted(const std::shared_ptr<GoalHandleEmote> goal);
   bool next_emote_step(Step & step);
   void finish_emote(bool success, const std::string & message);
+  void hold_after_cancel();
 
   // Robot
   RobotConfig robot_;
@@ -131,6 +132,9 @@ private:
   bool emote_continuous_{false};
   bool emote_stop_requested_{false};
   size_t emote_index_{0};   // 0 = not sent yet, 1 = sent (holding if continuous).
+  // After a cancelled emote the robot holds where it stopped and current_positions_ is unknown: the next GetStep
+  // request (current_leg_positions, from the KT) sets it and the queued steps are generated again from there.
+  bool resync_pending_{false};
 
   // Parameters
   double twist_timeout_s_{0.4};

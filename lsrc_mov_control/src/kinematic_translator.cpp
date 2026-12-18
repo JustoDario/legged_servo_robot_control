@@ -124,6 +124,11 @@ bool KinematicTranslator::solve_leg(
 
 void KinematicTranslator::on_movement_enabled(const std_msgs::msg::Bool::ConstSharedPtr msg)
 {
+  if (!msg->data && movement_enabled_ && !finished_step_ && sent_seq_ == step_seq_ &&
+    !sent_trajectory_.points.empty())
+  {
+    abort_step();
+  }
   movement_enabled_ = msg->data;
   if (movement_enabled_ && finished_step_) {
     request_next_step();
@@ -220,6 +225,14 @@ void KinematicTranslator::on_step_received(
       "Step slowed down x%.2f: joint %s would exceed %.0f%% of its velocity limit", slow, slowest.c_str(),
       joint_velocity_scale_ * 100.0);
   }
+  sent_start_joints_ = last_joints_;
+  sent_start_feet_ = current_valid_ ? current_feet_ : std::vector<float>{};
+  sent_feet_.clear();
+  for (const auto & sp : res->step.points) {sent_feet_.push_back(sp.positions);}
+  sent_trajectory_ = trajectory;
+  sent_time_ = steady_clock_.now();
+  sent_seq_ = seq;
+  goal_handle_.reset();
   last_joints_ = trajectory.points.back().positions;
 
   const auto & end = trajectory.points.back().time_from_start;
@@ -277,7 +290,13 @@ double KinematicTranslator::limit_joint_velocity(JointTrajectory & trajectory, s
 
 void KinematicTranslator::on_goal_response(const GoalHandleFJT::SharedPtr & goal, uint64_t seq)
 {
+  if (goal && seq == aborted_seq_) {
+    // The step was aborted before the controller accepted it: stop it now.
+    action_client_->async_cancel_goal(goal);
+    return;
+  }
   if (seq != step_seq_) {return;}
+  goal_handle_ = goal;
   if (!goal) {
     // Usually the controller is loaded but not active yet (start-up). Do not retry at once: the watchdog asks
     // for the next step in 0.5 s.
@@ -308,6 +327,46 @@ void KinematicTranslator::on_action_result(const GoalHandleFJT::WrappedResult & 
   pending_valid_ = false;
   finished_step_ = true;
   request_next_step();
+}
+
+void KinematicTranslator::abort_step()
+{
+  const auto to_s = [](const builtin_interfaces::msg::Duration & d) {return d.sec + d.nanosec * 1e-9;};
+  const double t = (steady_clock_.now() - sent_time_).seconds();
+  const auto & pts = sent_trajectory_.points;
+  // Point reached at time t, interpolated between the two points around it (the controller interpolates too).
+  size_t k = 0;
+  while (k < pts.size() && to_s(pts[k].time_from_start) <= t) {++k;}
+  std::vector<double> joints;
+  std::vector<float> feet;
+  if (k == pts.size()) {
+    joints = pts.back().positions;
+    feet = sent_feet_.back();
+  } else {
+    const double t1 = to_s(pts[k].time_from_start);
+    const double t0 = k > 0 ? to_s(pts[k - 1].time_from_start) : 0.0;
+    const double u = t1 > t0 ? std::clamp((t - t0) / (t1 - t0), 0.0, 1.0) : 1.0;
+    const std::vector<double> & j0 = k > 0 ? pts[k - 1].positions : sent_start_joints_;
+    const std::vector<float> & f0 = k > 0 ? sent_feet_[k - 1] : sent_start_feet_;
+    joints = pts[k].positions;
+    if (j0.size() == joints.size()) {
+      for (size_t i = 0; i < joints.size(); ++i) {joints[i] = j0[i] + u * (joints[i] - j0[i]);}
+    }
+    feet = sent_feet_[k];
+    if (f0.size() == feet.size()) {
+      for (size_t i = 0; i < feet.size(); ++i) {feet[i] = static_cast<float>(f0[i] + u * (feet[i] - f0[i]));}
+    }
+  }
+  last_joints_ = joints;
+  current_feet_ = feet;
+  current_valid_ = true;
+  pending_valid_ = false;
+  aborted_seq_ = step_seq_;
+  if (goal_handle_) {action_client_->async_cancel_goal(goal_handle_);}
+  goal_handle_.reset();
+  ++step_seq_;   // Late answers of the aborted step are ignored.
+  finished_step_ = true;
+  RCLCPP_WARN(get_logger(), "Movement disabled: step stopped after %.2f of %.2f s", t, current_duration_s_);
 }
 
 void KinematicTranslator::watchdog_callback()
