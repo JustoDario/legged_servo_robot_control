@@ -134,6 +134,14 @@ emotes:
 
 Every emote is checked when the node starts (sizes, times); an invalid emote is reported and skipped.
 
+**Cancelling an emote stops the robot where it is.** An emote goes to the KT as one long step. When its goal is
+cancelled, the FTG disables the movement (`movement_enabled` = false) and the KT cancels the controller goal: the
+joints hold the position reached at that moment, interpolated between the trajectory points. The goal ends
+`CANCELED` and the robot keeps holding until the next command (`cmd_vel`, body height or orientation, or another
+emote). The first step after it starts from where the KT stopped (the `current_leg_positions` of the next
+`GetStep` request), not from the end of the emote. Disabling the movement (e.g. the `shutdown` service) also
+stops the step being executed.
+
 ## IK plugin
 
 Derive from `lsrc_mov_control::LegIK` (`include/lsrc_mov_control/leg_ik.hpp`), implement `solve()` and,

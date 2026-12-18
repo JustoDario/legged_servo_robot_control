@@ -454,6 +454,10 @@ void FootTrajectoryGenerator::orientation_callback(const Orientation::ConstShare
 void FootTrajectoryGenerator::watchdog_callback()
 {
   std::lock_guard<std::mutex> lock(mtx_);
+  if (active_emote_ && active_emote_->is_canceling()) {
+    hold_after_cancel();
+    return;
+  }
   if (!first_twist_received_ || movement_ == MovementId::STANDBY || active_emote_) {return;}
   if ((now() - last_twist_time_).seconds() > twist_timeout_s_) {
     RCLCPP_WARN(get_logger(), "cmd_vel timeout: entering standby");
@@ -464,8 +468,26 @@ void FootTrajectoryGenerator::watchdog_callback()
 void FootTrajectoryGenerator::provide_step(
   const std::shared_ptr<GetStep::Request> req, std::shared_ptr<GetStep::Response> res)
 {
-  (void)req;
   std::lock_guard<std::mutex> lock(mtx_);
+  if (resync_pending_ && !req->current_leg_positions.empty() &&
+    req->current_leg_positions.size() == current_positions_.size())
+  {
+    // First step after a cancelled emote: start from where the KT stopped, not from the end of the emote.
+    current_positions_.assign(req->current_leg_positions.begin(), req->current_leg_positions.end());
+    resync_pending_ = false;
+    if (!active_emote_) {
+      clear_buffer();
+      Step first;
+      if (movement_ == MovementId::STANDBY) {
+        generate_standby_step(first);
+        push_step(first);
+      } else {
+        generate_transition_step(first, cpg_.standby);
+        push_step(first);
+        refill_buffer();
+      }
+    }
+  }
   Step s;
   bool found = false;
 
@@ -544,8 +566,29 @@ rclcpp_action::GoalResponse FootTrajectoryGenerator::handle_emote_goal(
 rclcpp_action::CancelResponse FootTrajectoryGenerator::handle_emote_cancel(
   const std::shared_ptr<GoalHandleEmote> goal)
 {
-  (void)goal;
+  std::lock_guard<std::mutex> lock(mtx_);
+  if (active_emote_ && goal == active_emote_) {
+    // An emote is sent to the KT as one long step: disabling the movement makes the KT stop the controller where
+    // the robot is now, instead of at the end of the emote. The goal is finished by the watchdog timer.
+    movement_enabled_switch(false);
+    RCLCPP_WARN(get_logger(), "Emote '%s' cancelled: stopping where it is", emote_name_.c_str());
+  }
   return rclcpp_action::CancelResponse::ACCEPT;
+}
+
+// Finishes a cancelled emote: the robot holds where it stopped (movement disabled) until the next command.
+void FootTrajectoryGenerator::hold_after_cancel()
+{
+  auto result = std::make_shared<EmoteAction::Result>();
+  result->success = false;
+  result->message = "Canceled";
+  active_emote_->canceled(result);
+  active_emote_.reset();
+  movement_ = MovementId::STANDBY;
+  clear_buffer();
+  resync_pending_ = true;
+  movement_enabled_switch(false);
+  RCLCPP_INFO(get_logger(), "Emote '%s': canceled, holding the current position", emote_name_.c_str());
 }
 
 void FootTrajectoryGenerator::handle_emote_accepted(const std::shared_ptr<GoalHandleEmote> goal)
@@ -568,13 +611,7 @@ bool FootTrajectoryGenerator::next_emote_step(Step & step)
 {
   auto feedback = std::make_shared<EmoteAction::Feedback>();
   if (active_emote_->is_canceling()) {
-    auto result = std::make_shared<EmoteAction::Result>();
-    result->success = false;
-    result->message = "Canceled";
-    active_emote_->canceled(result);
-    active_emote_.reset();
-    movement_ = MovementId::EMOTE;  // Forces transition_to_standby to run.
-    transition_to_standby();
+    hold_after_cancel();
     return false;
   }
   if (emote_index_ == 0) {
